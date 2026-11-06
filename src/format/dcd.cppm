@@ -5,6 +5,7 @@ module;
 #include <filesystem>
 #include <istream>
 #include <optional>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -46,5 +47,7 @@ export struct DcdTrajectory {
 
 export auto ReadDcd(std::istream &input) -> Result<DcdTrajectory>;
 export auto LoadDcd(const std::filesystem::path &path) -> Result<DcdTrajectory>;
+export auto WriteDcd(std::ostream &output, const DcdTrajectory &trajectory)
+    -> void;
 
 } // namespace format

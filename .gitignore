@@ -1,4 +1,6 @@
 .cache/
 .clangd
 build/
+COMMIT_MSG
 compile_commands.json
+old-migration.txt

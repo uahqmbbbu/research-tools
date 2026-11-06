@@ -10,6 +10,8 @@ module;
 #include <fstream>
 #include <istream>
 #include <optional>
+#include <ostream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -395,6 +397,161 @@ auto LoadDcd(const std::filesystem::path &path) -> Result<DcdTrajectory> {
             ErrorKind::Io, "Unable to open DCD file: " + path.string());
     }
     return ReadDcd(input);
+}
+
+template <typename T>
+auto EncodeLittleEndian(const T &value) -> std::array<std::byte, sizeof(T)> {
+    std::array<std::byte, sizeof(T)> bytes;
+    std::memcpy(bytes.data(), &value, sizeof(T));
+    if constexpr (std::endian::native == std::endian::big) {
+        std::ranges::reverse(bytes);
+    }
+    return bytes;
+}
+
+template <typename T> auto AppendValue(Bytes &data, const T &value) -> void {
+    const auto bytes = EncodeLittleEndian(value);
+    data.insert(data.end(), bytes.begin(), bytes.end());
+}
+
+template <typename T>
+auto SetValue(Bytes &data, std::size_t offset, const T &value) -> void {
+    const auto bytes = EncodeLittleEndian(value);
+    std::memcpy(data.data() + offset, bytes.data(), bytes.size());
+}
+
+template <typename T>
+auto WriteValue(std::ostream &output, const T &value) -> void {
+    const auto bytes = EncodeLittleEndian(value);
+    output.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+}
+
+auto WriteRecord(std::ostream &output, const Bytes &data) -> void {
+    const auto size = static_cast<std::uint32_t>(data.size());
+    WriteValue(output, size);
+    if (!data.empty()) {
+        output.write(reinterpret_cast<const char *>(data.data()),
+                     static_cast<std::streamsize>(data.size()));
+    }
+    WriteValue(output, size);
+}
+
+auto WriteDcd(std::ostream &output, const DcdTrajectory &trajectory) -> void {
+    const auto &header = trajectory.header;
+    if (header.natoms == 0) {
+        throw std::invalid_argument("DCD output requires at least one atom");
+    }
+    if (header.is_charmm != (header.version != 0)) {
+        throw std::invalid_argument("Inconsistent DCD CHARMM version flags");
+    }
+    if (header.has_unitcell && !header.is_charmm) {
+        throw std::invalid_argument("DCD unit cells require CHARMM format");
+    }
+    if (header.has_4dims) {
+        throw std::invalid_argument("DCD 4D output is not supported");
+    }
+    if (header.nfixed > header.natoms) {
+        throw std::invalid_argument("Invalid DCD fixed-atom count");
+    }
+    const auto free_count = header.natoms - header.nfixed;
+    if (header.nfixed != 0 && header.free_indices.size() != free_count) {
+        throw std::invalid_argument("Invalid DCD free-atom index count");
+    }
+    for (const int index : header.free_indices) {
+        if (index <= 0 || static_cast<std::size_t>(index) > header.natoms) {
+            throw std::invalid_argument("Invalid DCD free-atom index");
+        }
+    }
+    for (const auto &frame : trajectory.frames) {
+        if (frame.pos_angstrom.size() != header.natoms) {
+            throw std::invalid_argument("DCD frame atom count mismatch");
+        }
+        if (header.has_unitcell && !frame.unitcell) {
+            throw std::invalid_argument("Missing DCD frame unit cell");
+        }
+    }
+
+    Bytes control_record(84);
+    std::memcpy(control_record.data(), "CORD", 4);
+    std::array<std::int32_t, 20> control{};
+    control[0] = static_cast<std::int32_t>(trajectory.frames.size());
+    control[1] = static_cast<std::int32_t>(header.initial_step);
+    control[2] = static_cast<std::int32_t>(header.steps_between_frames);
+    control[8] = static_cast<std::int32_t>(header.nfixed);
+    control[10] = header.has_unitcell ? 1 : 0;
+    control[11] = header.has_4dims ? 1 : 0;
+    control[19] = static_cast<std::int32_t>(header.version);
+    for (std::size_t index = 0; index < control.size(); ++index) {
+        SetValue(control_record, 4 + index * 4, control[index]);
+    }
+    if (header.is_charmm) {
+        SetValue(control_record, 40, static_cast<float>(header.delta));
+    } else {
+        SetValue(control_record, 40, header.delta);
+    }
+    WriteRecord(output, control_record);
+
+    Bytes title_record;
+    AppendValue(title_record, static_cast<std::int32_t>(header.titles.size()));
+    for (const auto &title : header.titles) {
+        std::array<char, 80> text{};
+        std::memcpy(text.data(), title.data(),
+                    std::min(title.size(), text.size()));
+        const auto *begin = reinterpret_cast<const std::byte *>(text.data());
+        title_record.insert(title_record.end(), begin, begin + text.size());
+    }
+    WriteRecord(output, title_record);
+
+    Bytes atom_record;
+    AppendValue(atom_record, static_cast<std::int32_t>(header.natoms));
+    WriteRecord(output, atom_record);
+
+    if (header.nfixed != 0) {
+        Bytes index_record;
+        for (const int index : header.free_indices) {
+            AppendValue(index_record, static_cast<std::int32_t>(index));
+        }
+        WriteRecord(output, index_record);
+    }
+
+    for (std::size_t frame_index = 0; frame_index < trajectory.frames.size();
+         ++frame_index) {
+        const auto &frame = trajectory.frames[frame_index];
+        if (header.has_unitcell) {
+            Bytes cell_record;
+            for (const double value : *frame.unitcell) {
+                AppendValue(cell_record, value);
+            }
+            WriteRecord(output, cell_record);
+        }
+
+        const bool all_atoms = header.nfixed == 0 || frame_index == 0;
+        const auto coordinate_count = all_atoms ? header.natoms : free_count;
+        Bytes x;
+        Bytes y;
+        Bytes z;
+        x.reserve(coordinate_count * sizeof(float));
+        y.reserve(coordinate_count * sizeof(float));
+        z.reserve(coordinate_count * sizeof(float));
+        const auto append_atom = [&](std::size_t atom_index) {
+            const auto &position = frame.pos_angstrom[atom_index];
+            AppendValue(x, static_cast<float>(position.x));
+            AppendValue(y, static_cast<float>(position.y));
+            AppendValue(z, static_cast<float>(position.z));
+        };
+        if (all_atoms) {
+            for (std::size_t index = 0; index < header.natoms; ++index) {
+                append_atom(index);
+            }
+        } else {
+            for (const int index : header.free_indices) {
+                append_atom(static_cast<std::size_t>(index - 1));
+            }
+        }
+        WriteRecord(output, x);
+        WriteRecord(output, y);
+        WriteRecord(output, z);
+    }
 }
 
 } // namespace format

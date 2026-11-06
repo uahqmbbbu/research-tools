@@ -3,8 +3,10 @@ module;
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <istream>
 #include <optional>
+#include <ostream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -205,6 +207,87 @@ export auto LoadPdb(const std::filesystem::path &path) -> Result<PdbDocument> {
                                                        path.string());
     }
     return ReadPdb(input);
+}
+
+export auto WritePdb(std::ostream &output, const PdbDocument &document)
+    -> void {
+    const auto format_atom_name = [](const PdbAtom &atom) -> std::string {
+        const auto &name = atom.name;
+        std::string formatted = "    ";
+        if (name.size() >= 4) return name.substr(0, 4);
+        if (name.empty()) return formatted;
+
+        if (text::IsDigit(name.front())) {
+            for (std::size_t index = 0; index < name.size() && index < 4;
+                 ++index) {
+                formatted[index] = name[index];
+            }
+        } else if (atom.element.size() == 1) {
+            for (std::size_t index = 0; index < name.size() && index < 3;
+                 ++index) {
+                formatted[index + 1] = name[index];
+            }
+        } else {
+            for (std::size_t index = 0; index < name.size() && index < 4;
+                 ++index) {
+                formatted[index] = name[index];
+            }
+        }
+        return formatted;
+    };
+
+    const auto write_terminator = [&output](const PdbTerminator &terminator) {
+        output << std::left << std::setw(6) << "TER";
+        output << std::right << std::setw(5) << terminator.serial << ' ';
+        output << "     ";
+        output << std::right << std::setw(3) << terminator.residue_name << ' ';
+        output << terminator.chain;
+        output << std::right << std::setw(4) << terminator.residue_seq << " \n";
+    };
+
+    output << std::fixed;
+    std::size_t terminator_index = 0;
+    for (std::size_t atom_index = 0; atom_index <= document.atoms.size();
+         ++atom_index) {
+        while (terminator_index < document.terminators.size() &&
+               document.terminators[terminator_index].atom_count ==
+                   atom_index) {
+            write_terminator(document.terminators[terminator_index]);
+            ++terminator_index;
+        }
+        if (atom_index == document.atoms.size()) break;
+
+        const auto &atom = document.atoms[atom_index];
+        output << std::left << std::setw(6)
+               << (atom.is_HETatom ? "HETATM" : "ATOM");
+        output << std::right << std::setw(5) << atom.serial << ' ';
+        output << format_atom_name(atom) << atom.alternate_location;
+        output << std::right << std::setw(3) << atom.residue_name << ' ';
+        output << atom.chain;
+        output << std::right << std::setw(4) << atom.residue_seq;
+        output << atom.insertion_code << "   ";
+        output << std::right << std::setw(8) << std::setprecision(3)
+               << atom.pos_angstrom.x;
+        output << std::right << std::setw(8) << std::setprecision(3)
+               << atom.pos_angstrom.y;
+        output << std::right << std::setw(8) << std::setprecision(3)
+               << atom.pos_angstrom.z;
+        if (atom.occupancy) {
+            output << std::right << std::setw(6) << std::setprecision(2)
+                   << *atom.occupancy;
+        } else {
+            output << "      ";
+        }
+        if (atom.temperature_factor) {
+            output << std::right << std::setw(6) << std::setprecision(2)
+                   << *atom.temperature_factor;
+        } else {
+            output << "      ";
+        }
+        output << "          ";
+        output << std::right << std::setw(2) << atom.element << "  \n";
+    }
+    output << "END   \n";
 }
 
 } // namespace format
