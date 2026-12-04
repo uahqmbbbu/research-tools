@@ -12,12 +12,11 @@
 import base.geometry;
 import format.xyz;
 
-static auto distance(const format::XyzAtom &a, const format::XyzAtom &b)
-    -> double {
+auto distance(const format::XyzAtom &a, const format::XyzAtom &b) -> double {
     return base::Distance(a.position, b.position);
 }
 
-static auto uppercase(std::string value) -> std::string {
+auto uppercase(std::string value) -> std::string {
     std::transform(
         value.begin(), value.end(), value.begin(),
         [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
