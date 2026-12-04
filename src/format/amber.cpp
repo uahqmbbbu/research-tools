@@ -199,4 +199,50 @@ auto LoadPrmtop(const std::filesystem::path &path) -> Result<AmberPrmtop> {
     return ReadPrmtop(input);
 }
 
+auto GetLennardJonesParameters(const AmberPrmtop &prmtop, std::size_t atom_a,
+                               std::size_t atom_b)
+    -> Result<AmberLennardJonesParameters> {
+    if (atom_a >= prmtop.atom_count || atom_b >= prmtop.atom_count ||
+        atom_a >= prmtop.atom_type_indices.size() ||
+        atom_b >= prmtop.atom_type_indices.size()) {
+        return failure<AmberLennardJonesParameters>(
+            ErrorKind::InvalidFormat, "Amber atom index is out of range");
+    }
+
+    const int type_a = prmtop.atom_type_indices[atom_a];
+    const int type_b = prmtop.atom_type_indices[atom_b];
+    if (type_a < 1 || type_b < 1 ||
+        static_cast<std::size_t>(type_a) > prmtop.atom_type_count ||
+        static_cast<std::size_t>(type_b) > prmtop.atom_type_count) {
+        return failure<AmberLennardJonesParameters>(
+            ErrorKind::InvalidFormat, "Invalid Amber atom type index");
+    }
+
+    const auto nonbonded_index =
+        static_cast<std::size_t>(type_a - 1) * prmtop.atom_type_count +
+        static_cast<std::size_t>(type_b - 1);
+    if (nonbonded_index >= prmtop.nonbonded_parameter_indices.size()) {
+        return failure<AmberLennardJonesParameters>(
+            ErrorKind::SizeMismatch,
+            "Incomplete Amber nonbonded parameter table");
+    }
+
+    const int coefficient = prmtop.nonbonded_parameter_indices[nonbonded_index];
+    if (coefficient < 1 ||
+        static_cast<std::size_t>(coefficient) >
+            prmtop.lennard_jones_a_coefficients.size() ||
+        static_cast<std::size_t>(coefficient) >
+            prmtop.lennard_jones_b_coefficients.size()) {
+        return failure<AmberLennardJonesParameters>(
+            ErrorKind::InvalidFormat,
+            "Invalid Amber nonbonded parameter index");
+    }
+
+    const auto index = static_cast<std::size_t>(coefficient - 1);
+    return AmberLennardJonesParameters{
+        .a_coefficient = prmtop.lennard_jones_a_coefficients[index],
+        .b_coefficient = prmtop.lennard_jones_b_coefficients[index],
+    };
+}
+
 } // namespace format

@@ -29,4 +29,13 @@ export auto ReadPrmtop(std::istream &input) -> Result<AmberPrmtop>;
 export auto LoadPrmtop(const std::filesystem::path &path)
     -> Result<AmberPrmtop>;
 
+export struct AmberLennardJonesParameters {
+    double a_coefficient = 0.0;
+    double b_coefficient = 0.0;
+};
+
+export auto GetLennardJonesParameters(const AmberPrmtop &prmtop,
+                                      std::size_t atom_a, std::size_t atom_b)
+    -> Result<AmberLennardJonesParameters>;
+
 } // namespace format

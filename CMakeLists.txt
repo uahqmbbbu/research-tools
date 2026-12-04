@@ -90,3 +90,18 @@ target_link_libraries(eegmfcc-frag-xyz PRIVATE fragment)
 add_executable(xyz2orca-input app/xyz2orca-input.cpp)
 target_include_directories(xyz2orca-input PRIVATE src)
 target_link_libraries(xyz2orca-input PRIVATE format)
+
+add_library(nonbonded STATIC)
+target_compile_features(nonbonded PUBLIC cxx_std_20)
+target_link_libraries(nonbonded PUBLIC base)
+target_sources(nonbonded
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS src
+        FILES
+            src/nonbonded/nonbonded.cppm
+)
+
+add_executable(atom-interaction app/atom-interaction.cpp)
+target_include_directories(atom-interaction PRIVATE src)
+target_link_libraries(atom-interaction PRIVATE format nonbonded)
